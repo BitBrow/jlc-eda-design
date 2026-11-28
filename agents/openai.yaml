@@ -1,4 +1,4 @@
 interface:
   display_name: "嘉立创 EDA 工程设计"
-  short_description: "用嘉立创 EDA 专业版 CLI 设计和评审原理图与 PCB"
-  default_prompt: "使用 $jlc-eda-design 只读评审我指定的嘉立创 EDA 工程，按风险列出发现、依据和修复建议。"
+  short_description: "用嘉立创 EDA 专业版 CLI 设计与评审原理图、PCB 及制板贴装工艺"
+  default_prompt: "使用 $jlc-eda-design 按当前安装文档调用嘉立创 EDA，按立创开发板风格设计或评审原理图与 PCB，并核查实际工艺和交付文件。"
