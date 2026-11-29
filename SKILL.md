@@ -11,9 +11,11 @@ description: 使用嘉立创 EDA 专业版（JLCEDA / EasyEDA Pro）桌面 CLI �
 
 ## 从当前任务进入
 
+原理图新增或替换有立创 C 编号的器件时，按 C 编号精确查询官方系统库，命中后直接放置该 Device，保留原符号、封装、3D 模型和数据手册链接。只有确认官方库缺少所需对象，或对同一 C 编号的官方查询连续 3 次因网络失败，才考虑自建。查询与放置方法见[器件库校验](references/schematic/planning.md#器件库校验)。
+
 | 委托 | 先做什么 | 交付前必须答得出什么 |
 |---|---|---|
-| 原理图设计与改图 | 走[原理图工作流](references/SCHEMATIC.md)，打开[立创开发板原图](references/lckfb-design.md)，按相近功能确定原生图页的分区、网络表达和调试标注 | 能否从接口读到目标脚、从负载追到电源？图上读出的接法与原生网表一致吗？ |
+| 原理图设计与改图 | 走[原理图工作流](references/SCHEMATIC.md)。以随附的[三页原生样板](assets/原理图绘制参考/原理图绘制参考.eprj3)为紧凑度与走线风格基准，按[样板读图要点](references/schematic/capture.md#紧凑布局与走线样板)摆件、连线并对照成图 | 能否从接口读到目标脚、从负载追到电源？图上读出的接法与原生网表一致吗？ |
 | 选型、BOM 或设计评审 | 从实际工况和原厂引脚表建立预期，只取[对应模块](references/blocks.md)；图纸评审另看[原理图验收](references/schematic/verification.md)，审板看[PCB 验收](references/pcb/verification.md) | 哪个器件、端点、变体或实铜支持结论？哪些结论需要样机或订单确认？ |
 | PCB 设计与返工 | 按[PCB 工作流](references/PCB_LAYOUT.md)确定[嘉立创工艺](references/manufacturing.md)、层叠、参考面和分区。先联合摆位、试扇出和完成关键回路，再让内置引擎分批处理已确认的普通网 | 关键几何由谁决定？哪段信号在哪里回流？哪个电源铜颈、孔排或摆位限制制造、装机或调试？ |
 | 从原理图做到交付 | 同版原理图核准后，预览向 PCB 更新的差异，逐项核身份、引脚和焊盘。生产输出按[同版验收](references/pcb/verification.md)核对 | 从装机可见的接口和 Pin 1 能否反查图纸、封装和制造数据？独立重开交付包能否复核？ |

@@ -1,0 +1,62 @@
+{
+  "name": "原理图绘制参考",
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "66601938f68a546a": {
+        "uuid": "66601938f68a546a",
+        "title": "原理图绘制参考",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "17e1bcebaf6a557d": {
+        "version": "1795881600000",
+        "updateTime": 1795881600000,
+        "uuid": "17e1bcebaf6a557d",
+        "name": "Schematic",
+        "board": "66601938f68a546a",
+        "source": ""
+      }
+    },
+    "sheets": {
+      "31e06e06ebcb586c": {
+        "version": "1795881600000",
+        "updateTime": 1795881600000,
+        "uuid": "31e06e06ebcb586c",
+        "title": "01 电源与控制",
+        "schematic_uuid": "17e1bcebaf6a557d",
+        "zIndex": 0,
+        "source": ""
+      },
+      "35ca32e2a773531d": {
+        "version": "1795881600000",
+        "updateTime": 1795881600000,
+        "uuid": "35ca32e2a773531d",
+        "title": "02 接口与信号",
+        "schematic_uuid": "17e1bcebaf6a557d",
+        "zIndex": 1,
+        "source": ""
+      },
+      "fbd8fdcf285f52d4": {
+        "version": "1795881600000",
+        "updateTime": 1795881600000,
+        "uuid": "fbd8fdcf285f52d4",
+        "title": "03 自建模块",
+        "schematic_uuid": "17e1bcebaf6a557d",
+        "zIndex": 2,
+        "source": ""
+      }
+    },
+    "pcbs": {},
+    "panels": {},
+    "blockSymbols": {},
+    "owner": {},
+    "simSchematics": {},
+    "simulations": {}
+  },
+  "pcb_count": 0,
+  "boards": [],
+  "ticket": 1,
+  "g_ticket": 1
+}
