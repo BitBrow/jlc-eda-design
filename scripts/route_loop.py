@@ -13,13 +13,13 @@ import tempfile
 import time
 
 try:
-    from shapely import affinity
-    from shapely.geometry import LineString, Point, box
+    from shapely.geometry import LineString, Point
 except ImportError as exc:
     raise SystemExit("route_loop.py requires an environment with Shapely 2.x.") from exc
 
 
-MIL_TO_MM = 0.0254
+from pad_exit import audit_board, read_checks
+from pcb_native import MIL_TO_MM, Unsupported, component_attributes, read_documents, top_smd_pad
 
 VIA_DIAMETER_TOLERANCE = 0.11  # mil, reported by native getters on saved diameters.
 OVERLAP_AREA = 0.002  # mil². Avoid treating a tangency as an electrical joint.
@@ -28,32 +28,6 @@ FIELDS = {
     "VIA": ("centerX", "centerY", "holeDiameter", "viaDiameter"),
 }
 POWER_PREFIXES = ("GND", "PWR", "VCC", "VDD", "VSS", "VBUS", "VIN", "VOUT", "SYS_5V", "USB_VBUS")
-
-
-class Unsupported(ValueError):
-    pass
-
-
-def read_documents(path, blob=None):
-    documents = {}
-    active = None
-    for raw in (path.read_bytes() if blob is None else blob).decode("utf-8-sig").splitlines():
-        if "||" not in raw:
-            continue
-        key, body = raw.split("||", 1)
-        header = json.loads(key)
-        kind = header["type"]
-        identifier = header.get("id", "")
-        body = body.removesuffix("|")
-        if kind == "DOCHEAD":
-            meta = json.loads(body)
-            active = documents.setdefault((meta["docType"], meta["uuid"]), {})
-        elif active is not None:
-            if body:
-                active[kind, identifier] = json.loads(body)
-            else:
-                active.pop((kind, identifier), None)
-    return documents
 
 
 @dataclass
@@ -90,49 +64,15 @@ def trace(kind, identifier, obj, signal_layers):
     return Copper(identifier, kind, signal_layers, ring, locked=locked)
 
 
-def local_pad(pad):
-    active = pad.get("defaultPad", {})
-    kind = active.get("padType")
-    w, h = active.get("width"), active.get("height")
-    if w is None or h is None or min(w, h) <= 0:
-        raise Unsupported("unsupported pad dimensions")
-    if kind == "RECT":
-        radius = active.get("radius") or 0
-        if radius != 0:
-            raise Unsupported("rounded rectangle pad")
-        return box(-w / 2, -h / 2, w / 2, h / 2)
-    if kind == "ELLIPSE":
-        return affinity.scale(Point(0, 0).buffer(1, quad_segs=24), w / 2, h / 2)
-    if kind == "OVAL":
-        extent = abs(w - h) / 2
-        span = [(-extent, 0), (extent, 0)] if w >= h else [(0, -extent), (0, extent)]
-        return LineString(span).buffer(min(w, h) / 2, quad_segs=24)
-    raise Unsupported(f"unsupported pad shape {kind}")
-
-
 def terminals(board, documents, net):
-    attributes = {(v["parentId"], v["key"]): v["value"] for (k, _), v in board.items() if k == "ATTR"}
+    attributes = component_attributes(board)
     result = []
     for (kind, key), value in board.items():
         if kind != "PAD_NET" or value["padNet"] != net:
             continue
-        _, comp_id, number, local_id = json.loads(key)
-        comp = board.get(("COMPONENT", comp_id))
-        if not comp or comp.get("layerId") != 1:
-            raise Unsupported(f"unsupported pad owner or assembly side {key}")
-        fp = attributes.get((comp_id, "Footprint"))
-        if not fp:
-            device = json.loads(comp["attrs"]["DeviceName"])["uuid"]
-            fp = documents["DEVICE", device]["META", "META"]["attributes"]["Footprint"]
-        pad = documents["FOOTPRINT", fp]["PAD", local_id]
-        hole = pad.get("hole") or {}
-        if pad.get("layerId") != 1 or pad.get("specialPad") or hole.get("width", 0) or hole.get("height", 0):
-            raise Unsupported(f"unsupported pad layer or hole {key}")
-        p = affinity.rotate(local_pad(pad), pad.get("padAngle") or 0, origin=(0, 0))
-        p = affinity.translate(p, pad["centerX"] + (pad.get("padOffsetX") or 0), pad["centerY"] + (pad.get("padOffsetY") or 0))
-        p = affinity.translate(affinity.rotate(p, comp["angle"], origin=(0, 0)), comp["x"], comp["y"])
-        ref = attributes.get((comp_id, "Designator"), comp_id)
-        result.append(Copper(f"{ref}.{number}:{local_id}", "PAD", frozenset({1}), p))
+        ref, _, p = top_smd_pad(board, documents, key, attributes)
+        local_id = json.loads(key)[3]
+        result.append(Copper(f"{ref}:{local_id}", "PAD", frozenset({1}), p))
     if len(result) < 2:
         raise Unsupported("less than two modeled terminals")
     return result
@@ -174,7 +114,7 @@ def connected_required_subset(objects, graph, required):
     return retained
 
 
-def plan(path, nets, keep_ids):
+def plan(path, nets, keep_ids, exit_checks=None):
     source = path.read_bytes()
     docs = read_documents(path, source)
     [(uuid, board)] = [(uid, b) for (kind, uid), b in docs.items() if kind == "PCB"]
@@ -186,6 +126,19 @@ def plan(path, nets, keep_ids):
     if set(keep_ids) - set(seen) or any(seen[i] not in nets for i in keep_ids):
         raise Unsupported("--keep-id must refer to an existing route in a selected net")
     report, remove = {}, []
+    result = {
+        "pcbUuid": uuid,
+        "nets": report,
+        "remove": remove,
+        "source_sha256": hashlib.sha256(source).hexdigest(),
+    }
+    protected = set(keep_ids)
+    if exit_checks is not None:
+        audit = audit_board(board, docs, exit_checks)
+        result["pad_exits"] = audit
+        if not audit["passed"]:
+            return result
+        protected.update(i for i in audit["keep_ids"] if seen.get(i) in nets)
     for net in nets:
         try:
             if net.upper().startswith(POWER_PREFIXES):
@@ -198,7 +151,7 @@ def plan(path, nets, keep_ids):
             tracks = [trace(k, i, v, signal_layers) for k, i, v in all_routes if v["netName"] == net]
             pads = terminals(board, docs, net)
             objects = {t.identifier: t for t in pads + tracks}
-            required = {p.identifier for p in pads} | {t.identifier for t in tracks if t.locked or t.identifier in keep_ids}
+            required = {p.identifier for p in pads} | {t.identifier for t in tracks if t.locked or t.identifier in protected}
             kept = connected_required_subset(objects, neighbors(objects), required)
             deleted = [t for t in tracks if t.identifier not in kept]
             actions = [{"kind": t.kind, "id": t.identifier, "net": net} for t in deleted]
@@ -213,12 +166,7 @@ def plan(path, nets, keep_ids):
             remove.extend(actions)
         except (Unsupported, KeyError, TypeError) as exc:
             report[net] = {"skipped": str(exc)}
-    return {
-        "pcbUuid": uuid,
-        "nets": report,
-        "remove": remove,
-        "source_sha256": hashlib.sha256(source).hexdigest(),
-    }
+    return result
 
 
 def eda_cli(exe, *args):
@@ -289,7 +237,9 @@ return {drc: drc.totalCount, ratlines: rats.total};
         eda_cli(eda, "session", "close", "--session", session, "--destroy", "true")
 
 
-def apply_plan(args, result):
+def apply_plan(args, result, exit_checks=None):
+    if not result.get("pad_exits", {"passed": True})["passed"]:
+        raise Unsupported("Resolve the failed pad exits before applying.")
     if any("skipped" in entry for entry in result["nets"].values()):
         raise Unsupported("Resolve skipped networks or narrow the selected networks before applying.")
     if not result["remove"]:
@@ -317,7 +267,9 @@ def apply_plan(args, result):
         qa = verify_candidate(args.eda, pending / entries[0].name, uuid)
         if checked_objects(board, uuid) != expected:
             raise RuntimeError("EDA readback changed a retained primitive.")
-        again = plan(board, args.net, args.keep_id)
+        again = plan(board, args.net, args.keep_id, exit_checks)
+        if not again.get("pad_exits", {"passed": True})["passed"]:
+            raise RuntimeError("Saved candidate failed pad exit readback.")
         if again["remove"] or any("skipped" in entry for entry in again["nets"].values()):
             raise RuntimeError("Saved candidate did not pass the route cleanup readback.")
         try:
@@ -337,16 +289,20 @@ def main():
     parser.add_argument("pcb", type=Path, help="Saved native PCB .epcb2 from an offline project")
     parser.add_argument("--net", action="append", required=True, help="One authorized signal network per argument")
     parser.add_argument("--keep-id", action="append", default=[], help="Additional protected route primitive IDs")
+    parser.add_argument("--pad-exits", type=Path, help="Audit and protect declared pad exits before planning")
     parser.add_argument("--apply-to", type=Path, help="Create a verified candidate in a new folder")
     parser.add_argument("--eda", type=Path, help="Path to the locally verified lceda-pro.exe")
     args = parser.parse_args()
     if args.apply_to and not args.eda:
         parser.error("--apply-to requires --eda")
     try:
-        result = plan(args.pcb, list(dict.fromkeys(args.net)), args.keep_id)
+        exit_checks = read_checks(args.pad_exits) if args.pad_exits else None
+        result = plan(args.pcb, list(dict.fromkeys(args.net)), args.keep_id, exit_checks)
         print(json.dumps(result, ensure_ascii=False, indent=2), flush=True)
+        if not result.get("pad_exits", {"passed": True})["passed"]:
+            parser.exit(2)
         if args.apply_to:
-            print(json.dumps(apply_plan(args, result), ensure_ascii=False, indent=2), flush=True)
+            print(json.dumps(apply_plan(args, result, exit_checks), ensure_ascii=False, indent=2), flush=True)
     except (RuntimeError, Unsupported, ValueError, OSError) as exc:
         parser.exit(1, f"{exc}\n")
 
